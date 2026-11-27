@@ -8,8 +8,8 @@ import "context"
 type Kind string
 
 const (
-	Document Kind = "RETRIEVAL_DOCUMENT" // text you store and search over
-	Query    Kind = "RETRIEVAL_QUERY"    // the user's search question
+	Document Kind = "RETRIEVAL_DOCUMENT" // the text you want to search over
+	Query    Kind = "RETRIEVAL_QUERY"    // the text you want to search with
 )
 
 // Embedder converts texts to vectors. Results are in the same order as texts.
