@@ -69,6 +69,8 @@ func (g *Gemini) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 }
 
 func (g *Gemini) embedBatch(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
+	
+	// Build the request body.
 	reqs := make([]embedRequest, len(texts))
 	for i, t := range texts {
 		reqs[i] = embedRequest{
@@ -80,13 +82,14 @@ func (g *Gemini) embedBatch(ctx context.Context, texts []string, kind Kind) ([][
 			},
 		}
 	}
+
+	// Marshal the request body to JSON.
 	body, err := json.Marshal(batchRequest{Requests: reqs})
 	if err != nil {
 		return nil, err
 	}
 
-	// Simple retry on 429 / 5xx. Swap this loop for your Phase 2 doWithRetry
-	// once you've seen it work.
+	// Send the request with retry logic.
 	var respBody []byte
 	for attempt := 0; attempt < 4; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, geminiURL, bytes.NewReader(body))
@@ -120,6 +123,7 @@ func (g *Gemini) embedBatch(ctx context.Context, texts []string, kind Kind) ([][
 		return nil, fmt.Errorf("gemini embed: status %d: %s", resp.StatusCode, respBody)
 	}
 
+	// Parse the response body.
 	var parsed batchResponse
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
 		return nil, fmt.Errorf("gemini embed: bad response: %w", err)
