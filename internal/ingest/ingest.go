@@ -1,13 +1,9 @@
 package ingest 
 
-imporrt (
-	"context"
+import (
 	"crypto/sha256"
 	"encoding/hex"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
+
 )
 
 // chunk represents a piece of a file that has been split for processing.
