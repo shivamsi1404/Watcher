@@ -37,14 +37,11 @@ type part struct {
 type content struct {
 	Parts []part `json:"parts"`
 }
-type embedConfig struct {
-	TaskType             string `json:"taskType"`
-	OutputDimensionality int    `json:"outputDimensionality,omitempty"`
-}
 type embedRequest struct {
-	Model              string      `json:"model"`
-	Content            content     `json:"content"`
-	EmbedContentConfig embedConfig `json:"embedContentConfig"`
+	Model                string  `json:"model"`
+	Content              content `json:"content"`
+	TaskType             string  `json:"taskType"`
+	OutputDimensionality int     `json:"outputDimensionality,omitempty"`
 }
 type batchRequest struct {
 	Requests []embedRequest `json:"requests"`
@@ -69,17 +66,15 @@ func (g *Gemini) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 }
 
 func (g *Gemini) embedBatch(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
-	
+
 	// Build the request body.
 	reqs := make([]embedRequest, len(texts))
 	for i, t := range texts {
 		reqs[i] = embedRequest{
-			Model:   "models/" + geminiModel,
-			Content: content{Parts: []part{{Text: t}}},
-			EmbedContentConfig: embedConfig{
-				TaskType:             string(kind),
-				OutputDimensionality: g.dim,
-			},
+			Model:                "models/" + geminiModel,
+			Content:              content{Parts: []part{{Text: t}}},
+			TaskType:             string(kind),
+			OutputDimensionality: g.dim,
 		}
 	}
 
@@ -133,6 +128,9 @@ func (g *Gemini) embedBatch(ctx context.Context, texts []string, kind Kind) ([][
 	}
 	out := make([][]float32, len(texts))
 	for i, e := range parsed.Embeddings {
+		if len(e.Values) != g.dim {
+			return nil, fmt.Errorf("gemini embed: got dim %d, asked for %d", len(e.Values), g.dim)
+		}
 		out[i] = e.Values
 	}
 	return out, nil
