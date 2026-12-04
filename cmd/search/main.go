@@ -13,7 +13,10 @@ import (
 	"github.com/shivamsi1404/Watcher/internal/store"
 )
 
-const dim = 768 // keep identical to Day 2; later this moves to config
+const dim = 768 // keep identical everywhere
+
+// Local dev default; override with the DATABASE_URL environment variable.
+const defaultDB = "postgres://postgres:postgres@localhost:5433/notes?sslmode=disable"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -31,8 +34,8 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  search ingest [-notes notes] [-index index.json] [-max 500] [-overlap 50]
-  search ask [-index index.json] [-k 5] "your question"`)
+  search ingest [-store memory|postgres] [-notes notes] [-index index.json] [-max 500] [-overlap 50]
+  search ask [-store memory|postgres] [-index index.json] [-k 5] "your question"`)
 	os.Exit(2)
 }
 
@@ -44,10 +47,23 @@ func newEmbedder() embed.Embedder {
 	return embed.NewGemini(key, dim)
 }
 
+func openPostgres(ctx context.Context, e embed.Embedder) *store.Postgres {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		url = defaultDB
+	}
+	pg, err := store.NewPostgres(ctx, url, e.Model(), e.Dim())
+	if err != nil {
+		log.Fatalf("postgres: %v", err)
+	}
+	return pg
+}
+
 func runIngest(args []string) {
 	fs := flag.NewFlagSet("ingest", flag.ExitOnError)
+	kind := fs.String("store", "memory", "memory or postgres")
 	notes := fs.String("notes", "notes", "folder with .md files")
-	index := fs.String("index", "index.json", "where to save the index")
+	index := fs.String("index", "index.json", "index file (memory store only)")
 	maxChars := fs.Int("max", 500, "target chunk size in characters")
 	overlap := fs.Int("overlap", 50, "overlap between chunks in characters")
 	fs.Parse(args)
@@ -82,19 +98,32 @@ func runIngest(args []string) {
 		items[i] = store.Item{File: c.File, Index: c.Index, Content: c.Content, Hash: c.Hash, Vector: vecs[i]}
 	}
 
-	mem := store.NewMemory(e.Model(), e.Dim())
-	if err := mem.Add(ctx, items); err != nil {
-		log.Fatal(err)
+	switch *kind {
+	case "memory":
+		mem := store.NewMemory(e.Model(), e.Dim())
+		if err := mem.Add(ctx, items); err != nil {
+			log.Fatal(err)
+		}
+		if err := mem.Save(*index); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("saved %d items to %s\n", len(items), *index)
+	case "postgres":
+		pg := openPostgres(ctx, e)
+		defer pg.Close()
+		if err := pg.Add(ctx, items); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("stored %d items in postgres\n", len(items))
+	default:
+		log.Fatalf("unknown -store %q (use memory or postgres)", *kind)
 	}
-	if err := mem.Save(*index); err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("saved %d items to %s\n", len(items), *index)
 }
 
 func runAsk(args []string) {
 	fs := flag.NewFlagSet("ask", flag.ExitOnError)
-	index := fs.String("index", "index.json", "index file from ingest")
+	kind := fs.String("store", "memory", "memory or postgres")
+	index := fs.String("index", "index.json", "index file (memory store only)")
 	k := fs.Int("k", 5, "number of results")
 	fs.Parse(args)
 
@@ -103,23 +132,33 @@ func runAsk(args []string) {
 		usage()
 	}
 
-	mem, err := store.Load(*index)
-	if err != nil {
-		log.Fatalf("could not load index (run ingest first): %v", err)
-	}
+	ctx := context.Background()
 	e := newEmbedder()
-	if mem.Model != e.Model() || mem.Dim != e.Dim() {
-		log.Fatalf("index was built with %s/%d, but the embedder is %s/%d; re-run ingest",
-			mem.Model, mem.Dim, e.Model(), e.Dim())
+
+	var s store.Store
+	switch *kind {
+	case "memory":
+		mem, err := store.Load(*index)
+		if err != nil {
+			log.Fatalf("could not load index (run ingest first): %v", err)
+		}
+		if mem.Model != e.Model() || mem.Dim != e.Dim() {
+			log.Fatalf("index was built with %s/%d, but the embedder is %s/%d; re-run ingest",
+				mem.Model, mem.Dim, e.Model(), e.Dim())
+		}
+		s = mem
+	case "postgres":
+		pg := openPostgres(ctx, e)
+		defer pg.Close()
+		s = pg
+	default:
+		log.Fatalf("unknown -store %q (use memory or postgres)", *kind)
 	}
 
-	ctx := context.Background()
 	qv, err := e.Embed(ctx, []string{query}, embed.Query)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	var s store.Store = mem // the rest of the code only knows the interface
 	results, err := s.Search(ctx, qv[0], *k)
 	if err != nil {
 		log.Fatal(err)
