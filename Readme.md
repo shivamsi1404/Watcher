@@ -1,1 +1,1 @@
-Watcher
+Agentic AI project
